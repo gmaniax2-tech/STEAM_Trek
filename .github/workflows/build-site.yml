@@ -1,0 +1,81 @@
+name: Build and deploy site
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        if: hashFiles('package.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install and build (npm)
+        if: hashFiles('package.json') != ''
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm run build
+
+      - name: Resolve publish directory
+        id: publish
+        run: |
+          set -euo pipefail
+          PUBLISH=""
+          if [ -f package.json ]; then
+            for d in dist out build .output/public _site; do
+              if [ -d "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null || true)" ]; then
+                PUBLISH="$d"
+                break
+              fi
+            done
+            if [ -z "$PUBLISH" ]; then
+              echo "::error::After npm run build, expected a non-empty folder: dist, out, build, or .output/public"
+              exit 1
+            fi
+          else
+            for d in site public; do
+              if [ -d "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null || true)" ]; then
+                PUBLISH="$d"
+                break
+              fi
+            done
+            if [ -z "$PUBLISH" ]; then
+              echo "::error::Add static files under site/ or public/, or add package.json with a build script."
+              exit 1
+            fi
+          fi
+          echo "Publishing from: $PUBLISH"
+          echo "dir=$PUBLISH" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ steps.publish.outputs.dir }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
